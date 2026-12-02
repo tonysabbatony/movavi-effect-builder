@@ -1,3 +1,35 @@
+# v0.13.5 — preset × media review export — 2026-12-02
+
+- Chrome, actual MediaRecorder H.264/AAC exports, independently generated FFmpeg
+  sources and browser-decoded output video/audio: two presets × five sources.
+  Clips have distinct colors, 330/440/550/660/770 Hz tones and durations
+  .4/2.4/.6/1.8/.5 s; include duplicate basenames and mixed video orientations.
+- Ten MP4 files in exactly two named folders, numbering follows the media list.
+  Before pixels identify each source; After pixels differ between presets.
+  Photo is excluded. Per-preset overlay durations .8/1.4 s are used within
+  .2 s recording tolerance; a second .5 s overlay verifies longest selection.
+  Short clips repeat with audible source tone near the end; longer clips trim.
+- Both current/all preset scopes, current/all media scopes, Before/After modes,
+  audio enabled/disabled, full-source duration choice and no-overlay fallback.
+  Restores original media ID, paused time, preset and disabled layers. Starting
+  from a photo preview restores the image, without waiting on stale currentSrc.
+- Mid-queue cancellation produces no partial download and restores the editor.
+  A corrupt later MP4 reports its name, discards the unfinished ZIP and allows
+  a successful retry. Media metadata loading has a cancellable 20 s timeout.
+- Production package before/after review export has byte-identical manifest
+  and every unzipped Layers entry. No schema, pass graph, shader or artistic
+  parameter changes. Local media stays outside the mobile package.
+- Existing ten-preset video/audio regression passes, along with mobile contract,
+  parameter ranges, package import, all ISF controls, Posterize schedule, catalog
+  and actual versioned launcher checks. Workspace creation, catalog assets,
+  nested package export/reopen and filename-collision regression also pass.
+  New multi-video test added to CI.
+
+Review recording retains the existing limitations: up to 960 px per source,
+SDR browser rendering, target 30 fps with load-dependent smoothness, foreground
+window, 512 MB per batch. Tests use short clips; 50 long clips, Safari, mobile
+native rendering and external publishing are not validated by these checks.
+
 # v0.13.4 — fixed FPS and layer clipboard — 2026-11-25
 
 - Fixed Posterize Time uses cadence.DEFAULT=1 with intensityParamNames=[]; no shader-code change. Actual playback at master zero retains selected 6 fps (13 held changes over about 2.05 s). Unfix restores the prior linked endpoint.

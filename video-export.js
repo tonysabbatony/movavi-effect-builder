@@ -36,13 +36,17 @@
       <fieldset id="videoExportOptions">
         <label for="videoExportScope">Какие пресеты</label>
         <select id="videoExportScope"><option value="current">Текущий пресет</option><option value="all">Все пресеты сборки · ZIP</option></select>
+        <label for="videoExportMediaScope">Какие видео</label>
+        <select id="videoExportMediaScope"><option value="current">Выбранное видео</option><option value="all">Все добавленные видео · ZIP</option></select>
+        <label for="videoExportDuration">Длительность каждого ролика</label>
+        <select id="videoExportDuration"><option value="overlay">По оверлею эффекта</option><option value="source">Исходное видео целиком</option></select>
         <label for="videoExportMode">Что сохранить</label>
         <select id="videoExportMode"><option value="Before_After">Before / After рядом</option><option value="After">After — с эффектом</option><option value="Before">Before — исходное видео</option></select>
         <label class="export-check"><input id="videoExportLabels" type="checkbox" checked> Название пресета и подписи Before / After в кадре</label>
         <label class="export-check"><input id="videoExportAudio" type="checkbox" checked> Исходный звук, если он есть</label>
       </fieldset>
-      <p class="export-hint">Сохраняется весь выбранный клип с начала до конца. After учитывает текущую общую силу, Solo и выключенные слои.</p>
-      <p class="export-hint">Для всей сборки используется текущее исходное видео и выбранная общая сила; каждый пресет рендерится со всеми своими слоями. В ZIP сохраняются отдельные папки и имена пресетов. Обработка последовательная, вкладку нужно оставлять открытой.</p>
+      <p class="export-hint">Каждое видео сохраняется отдельным файлом с начала. В ZIP — папка каждого пресета и все выбранные ролики внутри; фото пропускаются. Для всей сборки каждый пресет рендерится со всеми слоями и выбранной общей силой. Для текущего пресета учитываются Solo и выключенные слои.</p>
+      <p class="export-hint" id="videoExportDurationHint">По оверлею: длинный исходник обрезается, короткий повторяется до конца оверлея. Из нескольких включённых оверлеев берётся самый длинный; без оверлея сохраняется исходная длина. Before и After получают одинаковую длительность.</p>
       <p class="export-hint">Качество — как в превью: до 960 px по длинной стороне каждого видео. Запись идёт во время воспроизведения: оставьте эту вкладку открытой на время экспорта. При тяжёлых эффектах плавность может снижаться.</p>
       <p id="videoExportFilename" class="export-filename"></p>
       <progress id="videoExportProgress" max="100" value="0" hidden></progress>
@@ -63,11 +67,20 @@
     function describe() {
       const info=hooks.details(),type=format();
       const count=hooks.presets?.().length||1;
+      const media=hooks.media?.()||[];
       $('videoExportScope').options[1].textContent=`Все пресеты сборки (${count}) · ZIP`;
       $('videoExportScope').options[1].disabled=count<2;
-      $('videoExportDetails').textContent=`${info.label} · общая сила ${info.strength}%${info.note?' · '+info.note:''} · ${info.source} · ${timeLabel(video.duration || 0)}`;
-      $('videoExportFilename').textContent=type ? filename(info,$('videoExportMode').value,type) : '';
-      $('videoExportStart').disabled=!type;
+      $('videoExportMediaScope').options[1].textContent=`Все добавленные видео (${media.length}) · ZIP`;
+      $('videoExportMediaScope').options[0].disabled=!media.some(e=>e.id===info.mediaId);
+      if($('videoExportMediaScope').options[0].disabled)$('videoExportMediaScope').value='all';
+      $('videoExportDurationHint').hidden=$('videoExportDuration').value!=='overlay';
+      const presetCount=$('videoExportScope').value==='all'?count:1,mediaCount=$('videoExportMediaScope').value==='all'?media.length:1;
+      const presetDescription=$('videoExportScope').value==='all'?`Все пресеты (${count})`:info.label;
+      const mediaDescription=$('videoExportMediaScope').value==='all'?`Видео из списка: ${media.length}`:`${info.source} · ${timeLabel(video.duration || 0)}`;
+      $('videoExportDetails').textContent=`${presetDescription} · общая сила ${info.strength}%${$('videoExportScope').value!=='all' && info.note?' · '+info.note:''} · ${mediaDescription}`;
+      const zip=$('videoExportScope').value==='all'||$('videoExportMediaScope').value==='all';
+      $('videoExportFilename').textContent=type ? (zip?`${presetCount} пресетов × ${mediaCount} видео = ${presetCount*mediaCount} файлов · ZIP с папками пресетов`:filename(info,$('videoExportMode').value,type)) : '';
+      $('videoExportStart').disabled=!type || !media.length;
       if(!type)$('videoExportStatus').textContent='Этот браузер не поддерживает запись видео. Откройте сборку в Chrome.';
     }
     function clearResult() {
@@ -81,6 +94,8 @@
     dialog.oncancel=e=>{e.preventDefault();close();};
     $('videoExportMode').onchange=describe;
     $('videoExportScope').onchange=describe;
+    $('videoExportMediaScope').onchange=describe;
+    $('videoExportDuration').onchange=describe;
     hooks.button.onclick=()=>{
       clearResult();$('videoExportStatus').textContent='';$('videoExportProgress').hidden=true;
       describe();dialog.showModal();
@@ -104,11 +119,11 @@
         }
       }};
     }
-    async function record(recorder,output,signal,beforeOnly) {
-      const chunks=[];let size=0,frame=0,watchdog,rendering=null,finishing=false;
+    async function record(recorder,output,signal,beforeOnly,duration) {
+      const chunks=[];let size=0,frame=0,watchdog,stopTimer,started=0,rendering=null,finishing=false;
       return new Promise((resolve,reject)=>{
         let problem=null,lastTime=video.currentTime,lastProgress=performance.now();
-        const cleanup=()=>{cancelAnimationFrame(frame);clearInterval(watchdog);video.removeEventListener('ended',ended);video.removeEventListener('error',error);signal.removeEventListener('abort',abort);document.removeEventListener('visibilitychange',visibility);};
+        const cleanup=()=>{cancelAnimationFrame(frame);clearInterval(watchdog);clearTimeout(stopTimer);video.removeEventListener('ended',ended);video.removeEventListener('error',error);signal.removeEventListener('abort',abort);document.removeEventListener('visibilitychange',visibility);};
         const finish=async reason=>{
           if(finishing)return;finishing=true;problem=reason;cleanup();video.pause();
           try{await rendering;if(!problem){await hooks.render(beforeOnly,signal);output.draw();}}catch(e){problem ||= e;}
@@ -122,9 +137,10 @@
           if(finishing)return;
           try{rendering=hooks.render(beforeOnly,signal);await rendering;if(finishing)return;output.draw();}
           catch(e){finish(e);return;}
-          const percent=Math.min(99,Math.floor(video.currentTime/video.duration*100));
+          const elapsed=started?(performance.now()-started)/1000:0;
+          const percent=Math.min(99,Math.floor(elapsed/duration*100));
           $('videoExportProgress').value=(batch.index+percent/100)/batch.total*100;
-          $('videoExportStatus').textContent=`${batch.total>1?`${batch.index+1}/${batch.total} · ${batch.label} · `:''}Экспорт: ${percent}% · ${timeLabel(video.currentTime)} / ${timeLabel(video.duration)}`;
+          $('videoExportStatus').textContent=`${batch.total>1?`${batch.index+1}/${batch.total} · ${batch.label} · `:''}Экспорт: ${percent}% · ${timeLabel(elapsed)} / ${timeLabel(duration)}`;
           frame=requestAnimationFrame(loop);
         };
         recorder.ondataavailable=e=>{
@@ -143,7 +159,11 @@
         // At large resolutions encoder startup can otherwise omit the clip's head.
         recorder.onstart=()=>{
           if(finishing)return;
-          Promise.all([hooks.play(beforeOnly),video.play()]).then(()=>{if(!finishing)frame=requestAnimationFrame(loop);},finish);
+          Promise.all([hooks.play(beforeOnly),video.play()]).then(()=>{
+            if(finishing)return;
+            started=performance.now();stopTimer=setTimeout(()=>finish(),duration*1000);
+            frame=requestAnimationFrame(loop);
+          },finish);
         };
         try{
           if(signal.aborted){abort();return;}
@@ -175,13 +195,14 @@
       if(run)return;
       const type=format();if(!type)return;
       const controller=new AbortController();run=controller;
-      const initialInfo=hooks.details(),mode=$('videoExportMode').value,beforeOnly=mode==='Before',all=$('videoExportScope').value==='all';
-      const presets=all?hooks.presets():[{id:initialInfo.preset}];
+      const initialInfo=hooks.details(),mode=$('videoExportMode').value,beforeOnly=mode==='Before',all=$('videoExportScope').value==='all',allMedia=$('videoExportMediaScope').value==='all';
+      const presets=all?hooks.presets():[{id:initialInfo.preset}],media=allMedia?hooks.media():hooks.media().filter(e=>e.id===initialInfo.mediaId),asZip=all||allMedia;
       const snapshot={time:video.currentTime,loop:video.loop,rate:video.playbackRate,muted:video.muted,volume:video.volume};
-      let appSnapshot,stream,destination;
+      let appSnapshot,stream,destination,jobLabel='';
       clearResult();$('videoExportOptions').disabled=true;$('videoExportStart').disabled=true;$('videoExportClose').textContent='Отменить';
       $('videoExportProgress').value=0;$('videoExportProgress').hidden=false;$('videoExportStatus').textContent='Подготавливаю видео и ресурсы…';
       try{
+        if(!media.length)throw Error('Добавьте тестовое видео. Фото не участвуют в экспорте видео.');
         if(all){const names=presets.map(p=>presetFileName(p.id).toLowerCase());if(new Set(names).size!==names.length)throw Error('Имена пресетов совпадают после преобразования в имена файлов.');}
         appSnapshot=await hooks.begin(beforeOnly);
         if($('videoExportAudio').checked){
@@ -192,41 +213,55 @@
         }
         video.loop=false;video.playbackRate=1;
         const entries=[];let resultBlob,totalBytes=0;
-        for(let index=0;index<presets.length;index++){
+        for(let presetIndex=0;presetIndex<presets.length;presetIndex++){
           if(controller.signal.aborted)throw controller.signal.reason||cancelled();
-          video.pause();if(all)await hooks.selectPreset(presets[index].id);
-          const info=hooks.details();batch={index,total:presets.length,label:info.preset};
-          await ready(video,controller.signal);await seek(video,0,controller.signal);await hooks.ready(beforeOnly,controller.signal);
-          await hooks.render(beforeOnly,controller.signal);
-          const output=composite(info,mode,$('videoExportLabels').checked);output.draw();
-          stream=output.canvas.captureStream(30);
-          if($('videoExportAudio').checked){destination=audioContext.createMediaStreamDestination();audioSource.connect(destination);for(const track of destination.stream.getAudioTracks())stream.addTrack(track);video.muted=false;video.volume=1;}
-          await warmEncoder(stream,output,type,controller.signal);
-          const recorder=new MediaRecorder(stream,{mimeType:type,videoBitsPerSecond:Math.min(16000000,Math.max(2500000,output.canvas.width*output.canvas.height*8)),audioBitsPerSecond:192000});
-          const blob=await record(recorder,output,controller.signal,beforeOnly);
-          if(controller.signal.aborted)throw controller.signal.reason||cancelled();
-          totalBytes+=blob.size;if(totalBytes>512*1024*1024)throw Error('Суммарный размер видео превышает 512 МБ. Экспортируйте более короткий исходник или отдельные пресеты.');
-          if(all){const uid=presetFileName(info.preset),ext=blob.type.startsWith('video/mp4')?'mp4':'webm';entries.push({name:`${uid}/${uid}_${mode}.${ext}`,bytes:new Uint8Array(await blob.arrayBuffer())});}
-          else resultBlob=blob;
-          for(const track of stream.getTracks())track.stop();stream=null;if(destination){audioSource.disconnect(destination);destination=null;}
+          video.pause();if(all)await hooks.selectPreset(presets[presetIndex].id);
+          for(let mediaIndex=0;mediaIndex<media.length;mediaIndex++){
+            if(controller.signal.aborted)throw controller.signal.reason||cancelled();
+            jobLabel=`${presets[presetIndex].id} · ${media[mediaIndex].name}`;
+            if(allMedia || hooks.details().mediaId!==media[mediaIndex].id)await hooks.selectMedia(media[mediaIndex].id,controller.signal);
+            const info=hooks.details();batch={index:presetIndex*media.length+mediaIndex,total:presets.length*media.length,label:jobLabel};
+            await ready(video,controller.signal);await seek(video,0,controller.signal);await hooks.ready(beforeOnly,controller.signal);
+            if(!Number.isFinite(video.duration) || video.duration<=0)throw Error('Не удалось определить длительность исходного видео. Попробуйте MP4 H.264.');
+            const overlayDuration=$('videoExportDuration').value==='overlay'?await hooks.overlayDuration(controller.signal):0;
+            const duration=overlayDuration || video.duration;
+            if(!Number.isFinite(duration) || duration<=0)throw Error('Не удалось определить длительность видео. Попробуйте MP4 H.264.');
+            video.loop=duration>video.duration+.001;
+            await hooks.render(beforeOnly,controller.signal);
+            const output=composite(info,mode,$('videoExportLabels').checked);output.draw();
+            stream=output.canvas.captureStream(30);
+            if($('videoExportAudio').checked){destination=audioContext.createMediaStreamDestination();audioSource.connect(destination);for(const track of destination.stream.getAudioTracks())stream.addTrack(track);video.muted=false;video.volume=1;}
+            await warmEncoder(stream,output,type,controller.signal);
+            const recorder=new MediaRecorder(stream,{mimeType:type,videoBitsPerSecond:Math.min(16000000,Math.max(2500000,output.canvas.width*output.canvas.height*8)),audioBitsPerSecond:192000});
+            const blob=await record(recorder,output,controller.signal,beforeOnly,duration);
+            if(controller.signal.aborted)throw controller.signal.reason||cancelled();
+            totalBytes+=blob.size;if(totalBytes>512*1024*1024)throw Error('Суммарный размер видео превышает 512 МБ. Выберите меньше видео или пресетов.');
+            if(asZip){const uid=presetFileName(info.preset),ext=blob.type.startsWith('video/mp4')?'mp4':'webm',stem=allMedia?`${String(mediaIndex+1).padStart(2,'0')}_${safe(info.source)}_${mode}`:`${uid}_${mode}`;entries.push({name:`${uid}/${stem}.${ext}`,bytes:new Uint8Array(await blob.arrayBuffer())});}
+            else resultBlob=blob;
+            for(const track of stream.getTracks())track.stop();stream=null;if(destination){audioSource.disconnect(destination);destination=null;}
+          }
         }
-        if(all)resultBlob=await hooks.buildZip(entries);
-        const name=all?`${safe(hooks.collectionName?.()||'Presets')}_${mode}_videos.zip`:filename(initialInfo,mode,resultBlob.type);resultUrl=URL.createObjectURL(resultBlob);
+        if(controller.signal.aborted)throw controller.signal.reason||cancelled();
+        if(asZip)resultBlob=await hooks.buildZip(entries);
+        if(controller.signal.aborted)throw controller.signal.reason||cancelled();
+        const name=asZip?`${presetFileName(all?(hooks.collectionName?.()||'Presets'):initialInfo.preset)}_${mode}_videos.zip`:filename(initialInfo,mode,resultBlob.type);resultUrl=URL.createObjectURL(resultBlob);
         const link=document.createElement('a');link.href=resultUrl;link.download=name;link.className='btn primary';link.textContent='Скачать видео ещё раз';
         $('videoExportResult').append(link);link.click();
         $('videoExportProgress').value=100;
-        $('videoExportStatus').textContent=`Готово: ${name} · ${(resultBlob.size/1024/1024).toFixed(1)} МБ${all?` · ${entries.length} пресетов`:''}`;
+        $('videoExportStatus').textContent=`Готово: ${name} · ${(resultBlob.size/1024/1024).toFixed(1)} МБ${asZip?` · ${presets.length} пресетов · ${entries.length} видео`:''}`;
         hooks.setStatus(`Видео экспортировано: ${name}`);
       }catch(e){
-        $('videoExportStatus').textContent=e.name==='AbortError'?'Экспорт отменён. Файл не сохранён.':`Экспорт остановлен: ${e.message}`;
+        $('videoExportStatus').textContent=e.name==='AbortError'?'Экспорт отменён. Файл не сохранён.':`Экспорт остановлен${jobLabel?' ('+jobLabel+')':''}: ${e.message}`;
         hooks.setStatus($('videoExportStatus').textContent);
       }finally{
         try{
           video.pause();if(stream)for(const track of stream.getTracks())track.stop();
           if(destination)audioSource.disconnect(destination);
           if(audioContext?.state==='running')await audioContext.suspend();
+          await hooks.restoreMedia(appSnapshot);
           video.muted=snapshot.muted;video.volume=snapshot.volume;video.loop=snapshot.loop;video.playbackRate=snapshot.rate;
-          try{await seek(video,snapshot.time);}catch{}
+          // Chrome can retain currentSrc after removing src for an image preview.
+          if(video.hasAttribute('src'))try{await ready(video);await seek(video,snapshot.time);}catch{}
         }finally{
           try{await hooks.end(appSnapshot);}
           finally{run=null;$('videoExportOptions').disabled=false;$('videoExportStart').disabled=false;$('videoExportClose').textContent='Закрыть';}

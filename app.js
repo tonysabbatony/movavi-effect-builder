@@ -125,7 +125,23 @@
   }
 
   function updateVideoExportUI() {
-    $('#exportVideoBtn').disabled = !state.activePresetName || state.sourceKind !== 'video' || ui.sourceVideo.readyState < 2 || !Number.isFinite(ui.sourceVideo.duration) || ui.sourceVideo.duration <= 0;
+    $('#exportVideoBtn').disabled = !state.activePresetName || !exportMediaEntries().length;
+  }
+
+  function exportMediaEntries() {
+    return state.mediaLibrary.filter(e=>e.file.type.startsWith('video/') || /\.(mp4|mov|m4v|webm|ogv|avi|mkv)$/i.test(e.file.name)).map(e=>({id:e.id,name:e.file.name}));
+  }
+
+  async function selectExportMedia(id,signal) {
+    const entry=state.mediaLibrary.find(e=>e.id===id);
+    if(!entry)throw Error('Тестовый файл больше не существует.');
+    if(signal?.aborted)throw signal.reason;
+    state.activeMediaId=id;updateMediaLibraryUI();
+    const controller=new AbortController(),abort=()=>controller.abort(signal.reason);
+    signal?.addEventListener('abort',abort,{once:true});
+    const timer=setTimeout(()=>controller.abort(Error('Видео слишком долго не отвечает. Попробуйте MP4 H.264.')),20000);
+    try {await loadMedia(entry.file,{autoplay:false,signal:controller.signal});}
+    finally {clearTimeout(timer);signal?.removeEventListener('abort',abort);}
   }
 
   function normalizePath(p) {
@@ -1172,12 +1188,16 @@
     await selectMedia(additions[0].id);
   }
 
-  async function loadMedia(file) {
+  async function loadMedia(file,{autoplay=true,signal}={}) {
     if (!file) return;
     PosterizeTime.reset();
     const version=++state.mediaLoadVersion;
     state.mediaLoadAbort?.abort();
     const controller=new AbortController();state.mediaLoadAbort=controller;
+    if(signal) {
+      const abort=()=>controller.abort(signal.reason);
+      if(signal.aborted)abort();else signal.addEventListener('abort',abort,{once:true,signal:controller.signal});
+    }
     const current=()=>version===state.mediaLoadVersion;
     ui.sourceVideo.pause();state.isPlaying=false;cancelAnimationFrame(state.videoLoopId);
     ui.playPauseBtn.disabled=true;ui.playPauseBtn.textContent='Play';
@@ -1202,8 +1222,12 @@
         controller.signal.addEventListener('abort',cancelled,{once:true});
       });
       ui.sourceVideo.src = state.sourceObjectUrl;ui.sourceVideo.load();
-      if(!await metadata || !current())return;
+      if(!await metadata || !current()) {
+        if(signal?.aborted)throw signal.reason;
+        return;
+      }
       ui.playPauseBtn.disabled=false;scheduleRender();updateVideoExportUI();
+      if(!autoplay)return;
       try {
         await ui.sourceVideo.play();
         if(!current())return;
@@ -1221,7 +1245,7 @@
       const img=new Image();img.src=state.sourceObjectUrl;
       try{await img.decode();}catch(err){if(!current())return;throw err;}
       if(!current())return;
-      state.sourceImage=img;scheduleRender();setStatus(`Фото загружено: ${file.name}`);
+      state.sourceImage=img;scheduleRender();updateVideoExportUI();setStatus(`Фото загружено: ${file.name}`);
     }
   }
 
@@ -1993,6 +2017,25 @@
     button: $('#exportVideoBtn'), video: ui.sourceVideo,
     before: ui.beforeCanvas, after: ui.afterCanvas, setStatus,
     presets:()=>[...state.presets.keys()].map(id=>({id})),
+    media:exportMediaEntries,
+    selectMedia:selectExportMedia,
+    async restoreMedia(snapshot) {
+      if(snapshot && state.activeMediaId!==snapshot.media)await selectExportMedia(snapshot.media);
+    },
+    async overlayDuration(signal) {
+      let duration=0;
+      for(const effect of activePreset()?.recipe.effects || []) {
+        const key=keyForEffect(effect);
+        if(effect.effectType!=='overlay' || state.userIntensity<=0 || !state.enabled.get(key) || (state.soloKey && state.soloKey!==key))continue;
+        const entry=state.overlays.get(key);
+        if(!entry?.video)throw Error(entry?.status || 'Не найден файл оверлея.');
+        await VideoExport.ready(entry.video,signal);
+        const seconds=entry.video.duration;
+        if(!Number.isFinite(seconds) || seconds<=0)throw Error('Не удалось определить длительность оверлея '+effect.effectName);
+        duration=Math.max(duration,seconds);
+      }
+      return duration;
+    },
     collectionName:()=>state.workspaceName,
     buildZip,
     selectPreset(name){
@@ -2002,12 +2045,13 @@
     details: () => ({
       preset: state.activePresetName, label: presetLabel(state.activePresetName || ''),
       source: state.mediaLibrary.find(entry=>entry.id===state.activeMediaId)?.file.name || 'Video',
+      mediaId:state.activeMediaId,sourceKind:state.sourceKind,
       strength: Math.round(state.userIntensity * 100),
       note: state.soloKey ? `Solo: ${state.soloKey.split(':')[1]}` :
         [...(activePreset()?.recipe.effects || [])].some(e=>!state.enabled.get(keyForEffect(e))) ? 'Some layers disabled' : ''
     }),
     async begin(beforeOnly) {
-      const snapshot={playing:state.isPlaying,preset:state.activePresetName,enabled:new Map(state.enabled),solo:state.soloKey,selected:state.selectedEffectKey,selectedEffects:new Set(state.selectedEffects),anchor:state.selectionAnchor,overlays:[...state.overlays].filter(([key,e])=>e.video).map(([key,e])=>({key,video:e.video,time:e.video.currentTime,rate:e.video.playbackRate})),inert:[...document.querySelectorAll('.toolbar,.stack-panel,.parameters-panel,.master-control,.preset-row,.media-library,.preview-toolbar')].map(element=>({element,value:element.inert}))};
+      const snapshot={playing:state.isPlaying,media:state.activeMediaId,preset:state.activePresetName,enabled:new Map(state.enabled),solo:state.soloKey,selected:state.selectedEffectKey,selectedEffects:new Set(state.selectedEffects),anchor:state.selectionAnchor,overlays:[...state.overlays].filter(([key,e])=>e.video).map(([key,e])=>({key,video:e.video,time:e.video.currentTime,rate:e.video.playbackRate})),inert:[...document.querySelectorAll('.toolbar,.stack-panel,.parameters-panel,.master-control,.preset-row,.media-library,.preview-toolbar')].map(element=>({element,value:element.inert}))};
       for(const entry of snapshot.inert)entry.element.inert=true;
       state.videoExporting=true;state.isPlaying=false;state.renderAgain=false;
       cancelAnimationFrame(state.videoLoopId);ui.sourceVideo.pause();
