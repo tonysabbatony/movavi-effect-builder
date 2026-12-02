@@ -69,4 +69,4 @@ node tests/test-multi-video.cjs http://127.0.0.1:8766 test-results/multi-video
 node tests/posterize-time/browser.cjs http://127.0.0.1:8766 test-results/posterize
 ```
 
-GitHub Actions проверяет контракт, каталог, создание/переоткрытие пакетов и десять реальных видео со звуком. `tools/build-web.py` собирает статические ресурсы для Pages без пользовательских исходников. Workflow Web app публикует изменения `main`; workflow Release по тегу `v*` собирает автономный ZIP. Результаты: [VALIDATION.md](VALIDATION.md), история: [CHANGELOG.md](CHANGELOG.md).
+GitHub Actions проверяет контракт, каталог, создание/переоткрытие пакетов и десять реальных видео со звуком. `tools/build-web.py` собирает статические ресурсы для Pages без пользовательских исходников. Workflow Web app публикует изменения `main`; workflow Release собирает автономный ZIP при появлении в `main` новой, ещё не опубликованной версии и создаёт её тег на точном коммите. Существующие выпуски при обычных обновлениях не перезаписываются; запуск по тегу `v*` также сохранён. Результаты: [VALIDATION.md](VALIDATION.md), история: [CHANGELOG.md](CHANGELOG.md).

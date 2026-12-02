@@ -1,5 +1,9 @@
 # v0.13.5 — preset × media review export — 2026-12-02
 
+- GitHub Checks and Pages succeeded for e1b5bc2. Release resolver tested with
+  a stub GH CLI: missing main version publishes; existing main version skips;
+  explicit tag supports rebuild; invalid tag/title fail. Bash syntax validated.
+
 - Chrome, actual MediaRecorder H.264/AAC exports, independently generated FFmpeg
   sources and browser-decoded output video/audio: two presets × five sources.
   Clips have distinct colors, 330/440/550/660/770 Hz tones and durations
