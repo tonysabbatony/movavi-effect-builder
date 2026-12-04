@@ -1,3 +1,29 @@
+# v0.13.6 — export only current recipe dependencies — 2026-12-04
+
+- Dependency closure uses in-memory configs and retains current layer JSON,
+  native LUT-name binding, the selected overlay, matching local ISF sources,
+  explicitly referenced assets and transitive local includes/JSON dependencies.
+  Shared paths are emitted once; dependency cycles terminate. Unused shader pairs,
+  stale JSON/assets, hidden files and unrelated Layers folders are omitted.
+- Browser regression reproduces replacing A.mp4 with B.mp4, deleting a LUT and
+  old Sharpen, adding Sharpen again and sharing B.mp4 between layers. The three
+  surviving layers yield exactly their three configs plus B.mp4 and one source
+  pair. Eyes/Solo do not change the production recipe. Removing the last shader
+  reference drops the pair; Undo after export restores it with unchanged bytes.
+- Full and selected-preset exports have exact matching manifest resource lists;
+  another preset retains its own shader files, and an empty preset has only its
+  recipe. Imported legacy trash, duplicate manifest entries and orphan folders
+  disappear. Clean archives reopen and export with identical manifest/entry bytes.
+- Export snapshots configs and File references before asynchronous traversal.
+  Editor data is not deleted. Referenced custom files, shader paths, layer names,
+  parameter values and pass graphs remain unchanged; global SDK headers/shaders
+  do not become mandatory local files.
+- Existing collection creation, external asset collision, nested ZIP roundtrip,
+  clipboard and ten-preset encoded video/audio checks pass. Mobile contracts,
+  ISF recalculation, ranges, catalog, Posterize schedule and launcher checks pass.
+  Legacy Bloom migration preserves the active custom layer and excludes its
+  unreferenced binary fixture. New graph/browser tests are included in CI.
+
 # v0.13.5 — preset × media review export — 2026-12-02
 
 - GitHub Checks and Pages succeeded for e1b5bc2. Release resolver tested with

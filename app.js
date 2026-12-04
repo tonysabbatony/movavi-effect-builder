@@ -1558,9 +1558,10 @@
       if(issues.length)throw new Error('Исправьте перед экспортом:\n'+issues.join('\n'));
       setStatus(`Собираю ${preset.name}.zip…`);
       const entries=[];
+      const used=await ResourceUsage.collect(preset,state.files);
       const prefix=`${preset.rootPath}/`;
       for(const [path,rec] of state.files){
-        if(!path.startsWith(prefix)) continue;
+        if(!used.has(path)) continue;
         const rel=path.slice(prefix.length);
         if(rel==='.DS_Store') continue;
         let bytes;
@@ -1634,7 +1635,12 @@
   async function exportGroupZip(selectedPresets=null) {
     if(!state.manifest)return;
     try {
-      const presets=selectedPresets || [...state.presets.values()];
+      const presets=(selectedPresets || [...state.presets.values()]).map(preset=>({
+        ...preset,recipe:deepClone(preset.recipe),
+        resources:new Map([...preset.resources].map(([key,res])=>[key,{...res,config:deepClone(res.config)}]))
+      }));
+      const exportFiles=new Map([...state.files].map(([path,rec])=>[path,{file:rec.file}]));
+      const collectionName=state.workspaceName.replace(/[^\p{L}\p{N}_-]+/gu,'_')||'Collection';
       const issues=presets.flatMap(p=>presetIssues(p).map(s=>`${p.name}: ${s}`));
       if(issues.length)throw Error('Исправьте перед экспортом:\n'+issues.join('\n'));
       syncManifest();
@@ -1645,19 +1651,30 @@
       manifest.groups=manifest.groups.filter(group=>groupIds.has(group.group_id));
       const entries=[];
       const jsonSnapshot=new Map();
+      const usedPaths=new Set();
       for(const preset of presets) {
+        const used=await ResourceUsage.collect(preset,exportFiles);
+        for(const path of used)usedPaths.add(path);
+        const resourcePrefix=preset.rootPath+'/resources/';
+        const names=[...used].filter(path=>path.startsWith(resourcePrefix)).map(path=>path.slice(resourcePrefix.length));
+        const item=manifest.items.find(item=>item.uid===preset.name);
+        item.resources=[...new Set([...(item.resources||[]).filter(name=>names.includes(name)),...names])];
         jsonSnapshot.set(preset.recipePath,JSON.stringify(preset.recipe,null,4)+'\n');
-        for(const resource of preset.resources.values())jsonSnapshot.set(resource.path,JSON.stringify(productionResourceConfig(preset,resource),null,4)+'\n');
+        for(const effect of preset.recipe.effects) {
+          const resource=preset.resources.get(keyForEffect(effect));
+          jsonSnapshot.set(resource.path,JSON.stringify(productionResourceConfig(preset,resource),null,4)+'\n');
+        }
       }
-      const files=[...state.files].map(([path,rec])=>[path,rec.file]);
+      const files=[...exportFiles].map(([path,rec])=>[path,rec.file]);
       setStatus(`Собираю группу: ${presets.length} пресетов и все ресурсы…`);
       const exportedNames=new Set();
       for(const [path,file] of files) {
+        if(!usedPaths.has(path))continue;
         if(!path.startsWith(prefix))continue;
         let rel=path.slice(prefix.length);
         if(rel.split('/').some(n=>n.startsWith('.'))||rel.startsWith('__MACOSX/'))continue;
         const owner=presets.find(p=>path.startsWith(p.rootPath+'/'));
-        if(selectedPresets ? !owner : !owner&&!rel.startsWith('Layers/'))continue;
+        if(!owner)continue;
         if(owner&&!rel.startsWith('Layers/')){
           const item=manifest.items.find(item=>item.uid===owner.name);
           rel=`Layers/video_effects/${item.version||'v1'}/composite_effect/${owner.name}/`+path.slice(owner.rootPath.length+1);
@@ -1666,7 +1683,6 @@
         exportedNames.add(rel.toLowerCase());
         entries.push({name:rel,bytes:jsonSnapshot.has(path)?new TextEncoder().encode(jsonSnapshot.get(path)):new Uint8Array(await file.arrayBuffer())});
       }
-      const collectionName=state.workspaceName.replace(/[^\p{L}\p{N}_-]+/gu,'_')||'Collection';
       const blob=await MobilePackage.build(manifest,entries,buildZip),name=selectedPresets?`${presets[0].name}_edited.zip`:`${collectionName}_edited.zip`;
       if(state.exportDirectory) {
         const handle=await state.exportDirectory.getFileHandle(name,{create:true});

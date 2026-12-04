@@ -62,8 +62,8 @@ with zipfile.ZipFile(sys.argv[4],'w')as w:w.writestr('all_in_one.json',json.dump
   const failedGrab=page.waitForEvent('download');await page.click('#exportGroupBtn');const failedZip=path.join(out,'After_failed_paste.zip');await(await failedGrab).saveAs(failedZip);
   execFileSync('python3',['-c',`import zipfile,io,sys
 z=zipfile.ZipFile(sys.argv[1]);i=zipfile.ZipFile(io.BytesIO(z.read('Layers.zip')));p='Layers/video_effects/v1/composite_effect/TX_03/'
-assert sorted(n[len(p):]for n in i.namelist()if n.startswith(p))==['TX_03.json','resources/Sharpen.ps']
-assert i.read(p+'resources/Sharpen.ps')==b'different shader'
+assert sorted(n[len(p):]for n in i.namelist()if n.startswith(p))==['TX_03.json']
+assert not any(n.startswith(p+'resources/')for n in i.namelist())
 `,failedZip]);assert.deepEqual(errors,[]);
   console.log('PASS fixed FPS at master 0/50/100, unfix, Shift selection, immutable Copy/Paste, repeated paste, LUT/overlay/shader resources, collision names, automatic TX numbering, ZIP reopen and atomic conflict rejection');
  }finally{await browser.close();}

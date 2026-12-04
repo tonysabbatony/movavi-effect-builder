@@ -34,7 +34,7 @@ const {chromium}=require('playwright'),assert=require('node:assert/strict');
       const recipe=JSON.parse(result.files[root+'Glow_Preset_01.json']);assert.equal(recipe.unknown,'keep');
       assert.deepEqual(recipe.effects[0],{effectName:'new_bloom_01',effectType:'isf'});
       assert.deepEqual(JSON.parse(result.files[root+'resources/other.json']),{unknown:['preserve',42]});
-      assert.equal(result.files[root+'resources/keep.bin'],'unchanged binary');
+      assert.equal(result.files[root+'resources/keep.bin'],undefined);
       const cfg=JSON.parse(result.files[root+'resources/new_bloom_01.json']);
       assert.equal(cfg.shaderPath,'v1/Bloom2/Bloom2');assert.equal(cfg.shaderConfig.PASSES.length,16);
       assert.equal(cfg.shaderConfig.INPUTS.find(p=>p.NAME==='radius').DEFAULT,123);
