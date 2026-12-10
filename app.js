@@ -102,6 +102,17 @@
     isPlaying: false
   };
 
+  const collectionPanel=CollectionPanel.install({
+    data:()=>state,
+    changed:()=>markDirty(state.manifestPath),
+    selectPreset:activatePreset,
+    resourceConfig:productionResourceConfig,
+    async manifestSnapshot() {
+      const presets=snapshotPresets([...state.presets.values()]);
+      return (await manifestSnapshot(presets,new Map(state.files))).manifest;
+    }
+  });
+
   function setStatus(text) {
     ui.footerStatus.textContent = text;
   }
@@ -122,6 +133,7 @@
     if(!$('#effectCatalog').value)$('#catalogHint').textContent=state.activePresetName?'Выберите эффект из каталога или вставьте скопированные слои.':'Создайте сборку или откройте готовую.';
     updateVideoExportUI();
     updateLayerClipboardUI();
+    collectionPanel.refresh();
   }
 
   function updateVideoExportUI() {
@@ -1622,6 +1634,32 @@
     }
   }
 
+  function snapshotPresets(presets) {
+    return presets.map(preset=>({
+      ...preset,recipe:deepClone(preset.recipe),
+      resources:new Map([...preset.resources].map(([key,res])=>[key,{...res,config:deepClone(res.config)}]))
+    }));
+  }
+
+  // Shared by the read-only code tab and ZIP export: omit unused resources.
+  async function manifestSnapshot(presets,files) {
+    const manifest=deepClone(state.manifest),ids=new Set(presets.map(p=>p.name));
+    manifest.items=manifest.items.filter(item=>ids.has(item.uid));
+    const groupIds=new Set(manifest.items.map(item=>item.group_id));
+    manifest.groups=manifest.groups.filter(group=>groupIds.has(group.group_id));
+    const usedPaths=new Set();
+    for(const preset of presets) {
+      const used=await ResourceUsage.collect(preset,files);
+      for(const path of used)usedPaths.add(path);
+      const prefix=preset.rootPath+'/resources/';
+      const names=[...used].filter(path=>path.startsWith(prefix)).map(path=>path.slice(prefix.length));
+      const item=manifest.items.find(item=>item.uid===preset.name);
+      if(!item)throw Error('Манифест: отсутствует '+preset.name);
+      item.resources=[...new Set([...(item.resources||[]).filter(name=>names.includes(name)),...names])];
+    }
+    return {manifest,usedPaths};
+  }
+
   async function currentFileBytes(path,rec) {
     let obj=path===state.manifestPath?state.manifest:null;
     for(const preset of state.presets.values()) {
@@ -1635,30 +1673,17 @@
   async function exportGroupZip(selectedPresets=null) {
     if(!state.manifest)return;
     try {
-      const presets=(selectedPresets || [...state.presets.values()]).map(preset=>({
-        ...preset,recipe:deepClone(preset.recipe),
-        resources:new Map([...preset.resources].map(([key,res])=>[key,{...res,config:deepClone(res.config)}]))
-      }));
+      const presets=snapshotPresets(selectedPresets || [...state.presets.values()]);
       const exportFiles=new Map([...state.files].map(([path,rec])=>[path,{file:rec.file}]));
       const collectionName=state.workspaceName.replace(/[^\p{L}\p{N}_-]+/gu,'_')||'Collection';
       const issues=presets.flatMap(p=>presetIssues(p).map(s=>`${p.name}: ${s}`));
       if(issues.length)throw Error('Исправьте перед экспортом:\n'+issues.join('\n'));
       syncManifest();
       const prefix=state.manifestPath.slice(0,state.manifestPath.lastIndexOf('/')+1);
-      const ids=new Set(presets.map(p=>p.name));
-      const manifest=deepClone(state.manifest);manifest.items=manifest.items.filter(item=>ids.has(item.uid));
-      const groupIds=new Set(manifest.items.map(item=>item.group_id));
-      manifest.groups=manifest.groups.filter(group=>groupIds.has(group.group_id));
+      const {manifest,usedPaths}=await manifestSnapshot(presets,exportFiles);
       const entries=[];
       const jsonSnapshot=new Map();
-      const usedPaths=new Set();
       for(const preset of presets) {
-        const used=await ResourceUsage.collect(preset,exportFiles);
-        for(const path of used)usedPaths.add(path);
-        const resourcePrefix=preset.rootPath+'/resources/';
-        const names=[...used].filter(path=>path.startsWith(resourcePrefix)).map(path=>path.slice(resourcePrefix.length));
-        const item=manifest.items.find(item=>item.uid===preset.name);
-        item.resources=[...new Set([...(item.resources||[]).filter(name=>names.includes(name)),...names])];
         jsonSnapshot.set(preset.recipePath,JSON.stringify(preset.recipe,null,4)+'\n');
         for(const effect of preset.recipe.effects) {
           const resource=preset.resources.get(keyForEffect(effect));
@@ -2067,7 +2092,7 @@
         [...(activePreset()?.recipe.effects || [])].some(e=>!state.enabled.get(keyForEffect(e))) ? 'Some layers disabled' : ''
     }),
     async begin(beforeOnly) {
-      const snapshot={playing:state.isPlaying,media:state.activeMediaId,preset:state.activePresetName,enabled:new Map(state.enabled),solo:state.soloKey,selected:state.selectedEffectKey,selectedEffects:new Set(state.selectedEffects),anchor:state.selectionAnchor,overlays:[...state.overlays].filter(([key,e])=>e.video).map(([key,e])=>({key,video:e.video,time:e.video.currentTime,rate:e.video.playbackRate})),inert:[...document.querySelectorAll('.toolbar,.stack-panel,.parameters-panel,.master-control,.preset-row,.media-library,.preview-toolbar')].map(element=>({element,value:element.inert}))};
+      const snapshot={playing:state.isPlaying,media:state.activeMediaId,preset:state.activePresetName,enabled:new Map(state.enabled),solo:state.soloKey,selected:state.selectedEffectKey,selectedEffects:new Set(state.selectedEffects),anchor:state.selectionAnchor,overlays:[...state.overlays].filter(([key,e])=>e.video).map(([key,e])=>({key,video:e.video,time:e.video.currentTime,rate:e.video.playbackRate})),inert:[...document.querySelectorAll('.toolbar,.stack-panel,.parameters-panel,.master-control,.preset-row,.media-library,.preview-toolbar,.cover-colors,.collection-panel')].map(element=>({element,value:element.inert}))};
       for(const entry of snapshot.inert)entry.element.inert=true;
       state.videoExporting=true;state.isPlaying=false;state.renderAgain=false;
       cancelAnimationFrame(state.videoLoopId);ui.sourceVideo.pause();

@@ -1,3 +1,22 @@
+# v0.14.0 — collection metadata and JSON view — 2026-12-10
+
+- Browser test imports three presets in two groups with custom metadata,
+  reward flags and nonsequential priorities. Free/Premium changes only
+  is_premium; colors edit only the active group's plug_colors. HEX accepts
+  either case and optional #; invalid input leaves saved metadata unchanged.
+- Summary counts and preset selection track the collection. Read-only JSON
+  uses the export dependency closure without dirtying the imported files;
+  layer parameter changes appear in the selected JSON file.
+- Full/selected ZIPs preserve metadata, group membership and layer contents.
+  Exported manifest equals the code-tab manifest; unused resources are absent.
+  Reopening and re-exporting is exact. A File System Access API fixture verifies
+  Save JSON writes changed access/colors to all_in_one.json and clears dirtiness.
+- New collection and new preset flows, disabled empty-state controls, desktop
+  and narrow layouts, official logo and fonts checked. Existing creation/assets,
+  clean ZIP/Undo/shared assets and two-presets by five-real-videos regressions pass.
+  Mobile contracts/ranges/ISF/catalog/resource graph/Posterize schedule and actual
+  versioned launcher pass. No shader or rendering changes.
+
 # v0.13.6 — export only current recipe dependencies — 2026-12-04
 
 - Dependency closure uses in-memory configs and retains current layer JSON,
